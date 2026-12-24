@@ -22,6 +22,15 @@ export const statusValidator = v.union(
   v.literal("Refunded"),
 );
 
+export const productDetailsValidator = v.object({
+  name: v.string(),
+  sku: v.string(),
+  category: categoryValidator,
+  price: v.number(),
+  cost: v.number(),
+  reorderPoint: v.number(),
+});
+
 export const productInputValidator = v.object({
   name: v.string(),
   sku: v.string(),
@@ -32,6 +41,19 @@ export const productInputValidator = v.object({
   reorderPoint: v.number(),
 });
 
+export const batchInputValidator = v.object({
+  productId: v.string(),
+  qty: v.number(),
+  unitCost: v.number(),
+  receivedAt: v.optional(v.number()),
+});
+
+export const orderLotValidator = v.object({
+  batchId: v.id("batches"),
+  qty: v.number(),
+  unitCost: v.number(),
+});
+
 export const orderLineValidator = v.object({
   productId: v.id("products"),
   name: v.string(),
@@ -39,6 +61,7 @@ export const orderLineValidator = v.object({
   category: categoryValidator,
   qty: v.number(),
   unitPrice: v.number(),
+  lots: v.optional(v.array(orderLotValidator)),
 });
 
 export const saleInputValidator = v.object({

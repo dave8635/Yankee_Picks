@@ -9,6 +9,12 @@ import {
 
 export default defineSchema({
   products: defineTable(productInputValidator).index("by_sku", ["sku"]),
+  batches: defineTable({
+    productId: v.id("products"),
+    qty: v.number(),
+    unitCost: v.number(),
+    receivedAt: v.number(),
+  }).index("by_product_received", ["productId", "receivedAt"]),
   orders: defineTable({
     number: v.string(),
     customer: v.string(),

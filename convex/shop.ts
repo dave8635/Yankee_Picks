@@ -2,7 +2,12 @@ import { ConvexError, v } from "convex/values";
 import { env, mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { createSeedOrders, seedProducts } from "./seedData";
-import { productInputValidator, saleInputValidator } from "./validators";
+import {
+  batchInputValidator,
+  productDetailsValidator,
+  productInputValidator,
+  saleInputValidator,
+} from "./validators";
 
 const MAX_SEED_ORDER_NUMBER = 1000;
 
@@ -31,11 +36,39 @@ export const getState = query({
     }
 
     const productDocs = await ctx.db.query("products").collect();
+    const batchDocs = await ctx.db.query("batches").collect();
     const orderDocs = await ctx.db
       .query("orders")
       .withIndex("by_date")
       .order("desc")
       .collect();
+
+    const batchesByProduct = new Map<
+      string,
+      {
+        id: string;
+        productId: string;
+        qty: number;
+        unitCost: number;
+        receivedAt: number;
+      }[]
+    >();
+    for (const batch of batchDocs) {
+      if (batch.qty <= 0) continue;
+      const key = batch.productId as string;
+      const list = batchesByProduct.get(key) ?? [];
+      list.push({
+        id: batch._id as string,
+        productId: key,
+        qty: batch.qty,
+        unitCost: batch.unitCost,
+        receivedAt: batch.receivedAt,
+      });
+      batchesByProduct.set(key, list);
+    }
+    for (const list of batchesByProduct.values()) {
+      list.sort((a, b) => a.receivedAt - b.receivedAt);
+    }
 
     const products = productDocs
       .map((doc) => ({
@@ -47,6 +80,7 @@ export const getState = query({
         cost: doc.cost,
         stock: doc.stock,
         reorderPoint: doc.reorderPoint,
+        batches: batchesByProduct.get(doc._id as string) ?? [],
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -64,6 +98,11 @@ export const getState = query({
         category: line.category,
         qty: line.qty,
         unitPrice: line.unitPrice,
+        lots: line.lots?.map((lot) => ({
+          batchId: lot.batchId as string,
+          qty: lot.qty,
+          unitCost: lot.unitCost,
+        })),
       })),
     }));
 
@@ -80,6 +119,7 @@ export const ensureData = mutation({
     if (existing) return { seeded: false };
 
     const ids: Record<string, Id<"products">> = {};
+    const now = Date.now();
     for (const product of seedProducts) {
       ids[product.key] = await ctx.db.insert("products", {
         name: product.name,
@@ -90,6 +130,14 @@ export const ensureData = mutation({
         stock: product.stock,
         reorderPoint: product.reorderPoint,
       });
+      if (product.stock > 0) {
+        await ctx.db.insert("batches", {
+          productId: ids[product.key],
+          qty: product.stock,
+          unitCost: product.cost,
+          receivedAt: now,
+        });
+      }
     }
 
     for (const order of createSeedOrders(ids)) {
@@ -109,6 +157,12 @@ export const addProduct = mutation({
     if (!name) throw new ConvexError("Give this product a name.");
     const sku = product.sku.trim().toUpperCase();
     if (!sku) throw new ConvexError("Give this product a SKU.");
+    if (!Number.isInteger(product.stock) || product.stock < 0) {
+      throw new ConvexError("Use a whole number of zero or more for stock.");
+    }
+    if (!Number.isFinite(product.cost) || product.cost < 0) {
+      throw new ConvexError("Enter a unit cost of zero or more.");
+    }
 
     const clash = await ctx.db
       .query("products")
@@ -117,6 +171,14 @@ export const addProduct = mutation({
     if (clash) throw new ConvexError("That SKU is already in use.");
 
     const id = await ctx.db.insert("products", { ...product, name, sku });
+    if (product.stock > 0) {
+      await ctx.db.insert("batches", {
+        productId: id,
+        qty: product.stock,
+        unitCost: product.cost,
+        receivedAt: Date.now(),
+      });
+    }
     return { id: id as string };
   },
 });
@@ -125,7 +187,7 @@ export const updateProduct = mutation({
   args: {
     code: v.string(),
     id: v.string(),
-    product: productInputValidator,
+    product: productDetailsValidator,
   },
   handler: async (ctx, { code, id, product }) => {
     assertAccess(code);
@@ -139,6 +201,9 @@ export const updateProduct = mutation({
     if (!name) throw new ConvexError("Give this product a name.");
     const sku = product.sku.trim().toUpperCase();
     if (!sku) throw new ConvexError("Give this product a SKU.");
+    if (!Number.isFinite(product.cost) || product.cost < 0) {
+      throw new ConvexError("Enter a unit cost of zero or more.");
+    }
 
     const clash = await ctx.db
       .query("products")
@@ -150,6 +215,68 @@ export const updateProduct = mutation({
 
     await ctx.db.patch("products", productId, { ...product, name, sku });
     return { id: productId as string };
+  },
+});
+
+export const receiveStock = mutation({
+  args: { code: v.string(), batch: batchInputValidator },
+  handler: async (ctx, { code, batch }) => {
+    assertAccess(code);
+
+    const productId = ctx.db.normalizeId("products", batch.productId);
+    if (!productId) throw new ConvexError("This product no longer exists.");
+    const product = await ctx.db.get("products", productId);
+    if (!product) throw new ConvexError("This product no longer exists.");
+
+    if (!Number.isInteger(batch.qty) || batch.qty < 1) {
+      throw new ConvexError("Enter a whole quantity of one or more.");
+    }
+    if (!Number.isFinite(batch.unitCost) || batch.unitCost < 0) {
+      throw new ConvexError("Enter a unit cost of zero or more.");
+    }
+    const receivedAt = batch.receivedAt ?? Date.now();
+    if (!Number.isFinite(receivedAt)) {
+      throw new ConvexError("Enter a valid date for this batch.");
+    }
+
+    await ctx.db.insert("batches", {
+      productId,
+      qty: batch.qty,
+      unitCost: batch.unitCost,
+      receivedAt,
+    });
+    const stock = product.stock + batch.qty;
+    await ctx.db.patch("products", productId, {
+      stock,
+      cost: batch.unitCost,
+    });
+
+    return { name: product.name, stock, qty: batch.qty };
+  },
+});
+
+export const backfillBatches = mutation({
+  args: { code: v.string() },
+  handler: async (ctx, { code }) => {
+    assertAccess(code);
+
+    const products = await ctx.db.query("products").collect();
+    let created = 0;
+    for (const product of products) {
+      const existing = await ctx.db
+        .query("batches")
+        .withIndex("by_product_received", (q) => q.eq("productId", product._id))
+        .first();
+      if (existing || product.stock <= 0) continue;
+      await ctx.db.insert("batches", {
+        productId: product._id,
+        qty: product.stock,
+        unitCost: product.cost,
+        receivedAt: Date.now(),
+      });
+      created += 1;
+    }
+    return { created };
   },
 });
 
@@ -179,7 +306,10 @@ export const createSale = mutation({
       category: "Apparel" | "Drinkware" | "Carry" | "Home" | "Outdoor" | "Stationery";
       qty: number;
       unitPrice: number;
+      lots: { batchId: Id<"batches">; qty: number; unitCost: number }[];
     }[] = [];
+
+    const stockAfter = new Map<Id<"products">, number>();
 
     for (const [rawId, qty] of wanted) {
       const productId = ctx.db.normalizeId("products", rawId);
@@ -197,6 +327,58 @@ export const createSale = mutation({
             : `${product.name} is out of stock.`,
         );
       }
+
+      const batches = await ctx.db
+        .query("batches")
+        .withIndex("by_product_received", (q) => q.eq("productId", productId))
+        .order("asc")
+        .collect();
+
+      // Safety net for products that were created before batches existed.
+      if (
+        batches.every((batch) => batch.qty <= 0) &&
+        product.stock > 0
+      ) {
+        const batchId = await ctx.db.insert("batches", {
+          productId,
+          qty: product.stock,
+          unitCost: product.cost,
+          receivedAt: Date.now(),
+        });
+        batches.push({
+          _id: batchId,
+          _creationTime: Date.now(),
+          productId,
+          qty: product.stock,
+          unitCost: product.cost,
+          receivedAt: Date.now(),
+        });
+      }
+
+      const available = batches.reduce(
+        (sum, batch) => sum + Math.max(0, batch.qty),
+        0,
+      );
+      if (qty > available) {
+        throw new ConvexError(
+          available > 0
+            ? `${product.name} only has ${available} in stock.`
+            : `${product.name} is out of stock.`,
+        );
+      }
+
+      // FIFO: take units from the oldest batch first.
+      const lots: { batchId: Id<"batches">; qty: number; unitCost: number }[] = [];
+      let remaining = qty;
+      for (const batch of batches) {
+        if (remaining <= 0) break;
+        if (batch.qty <= 0) continue;
+        const take = Math.min(batch.qty, remaining);
+        await ctx.db.patch("batches", batch._id, { qty: batch.qty - take });
+        lots.push({ batchId: batch._id, qty: take, unitCost: batch.unitCost });
+        remaining -= take;
+      }
+
       lines.push({
         productId,
         name: product.name,
@@ -204,7 +386,9 @@ export const createSale = mutation({
         category: product.category,
         qty,
         unitPrice: product.price,
+        lots,
       });
+      stockAfter.set(productId, product.stock - qty);
     }
 
     const orderDocs = await ctx.db.query("orders").collect();
@@ -224,13 +408,8 @@ export const createSale = mutation({
       lines,
     });
 
-    for (const line of lines) {
-      const product = await ctx.db.get("products", line.productId);
-      if (product) {
-        await ctx.db.patch("products", line.productId, {
-          stock: Math.max(0, product.stock - line.qty),
-        });
-      }
+    for (const [productId, stock] of stockAfter) {
+      await ctx.db.patch("products", productId, { stock: Math.max(0, stock) });
     }
 
     return {
@@ -277,11 +456,37 @@ export const refundOrder = mutation({
 
     for (const line of order.lines) {
       const product = await ctx.db.get("products", line.productId);
-      if (product) {
-        await ctx.db.patch("products", line.productId, {
-          stock: product.stock + line.qty,
+      if (!product) continue;
+
+      // Put the units back into the batches the sale took them from.
+      let restored = 0;
+      for (const lot of line.lots ?? []) {
+        const batch = await ctx.db.get("batches", lot.batchId);
+        if (batch) {
+          await ctx.db.patch("batches", batch._id, {
+            qty: batch.qty + lot.qty,
+          });
+        } else {
+          await ctx.db.insert("batches", {
+            productId: line.productId,
+            qty: lot.qty,
+            unitCost: lot.unitCost,
+            receivedAt: Date.now(),
+          });
+        }
+        restored += lot.qty;
+      }
+      if (restored < line.qty) {
+        await ctx.db.insert("batches", {
+          productId: line.productId,
+          qty: line.qty - restored,
+          unitCost: product.cost,
+          receivedAt: Date.now(),
         });
       }
+      await ctx.db.patch("products", line.productId, {
+        stock: product.stock + line.qty,
+      });
     }
 
     const units = order.lines.reduce((sum, line) => sum + line.qty, 0);

@@ -50,6 +50,14 @@ export function OrderDrawer({
   const [confirmingRefund, setConfirmingRefund] = useState(false);
   const total = orderTotal(order);
   const units = orderUnits(order);
+  const hasCost = order.lines.some((line) => (line.lots?.length ?? 0) > 0);
+  const goodsCost = order.lines.reduce(
+    (sum, line) =>
+      sum +
+      (line.lots?.reduce((inner, lot) => inner + lot.qty * lot.unitCost, 0) ?? 0),
+    0,
+  );
+  const profit = total - goodsCost;
   const ChannelIcon = CHANNEL_ICONS[order.channel];
   const avatar = avatarColor(order.customer);
 
@@ -134,6 +142,18 @@ export function OrderDrawer({
               <span>Shipping &amp; tax</span>
               <span>Included</span>
             </div>
+            {hasCost ? (
+              <>
+                <div>
+                  <span>Cost of goods (FIFO)</span>
+                  <span>{money(goodsCost, true)}</span>
+                </div>
+                <div>
+                  <span>Gross profit</span>
+                  <span>{money(profit, true)}</span>
+                </div>
+              </>
+            ) : null}
             <div className="order-total-row">
               <span>Total</span>
               <strong>{money(total, true)}</strong>

@@ -12,6 +12,14 @@ export type Channel = 'Online' | 'In store' | 'Market' | 'Wholesale';
 
 export type OrderStatus = 'Paid' | 'Pending' | 'Refunded';
 
+export interface Batch {
+  id: string;
+  productId: string;
+  qty: number;
+  unitCost: number;
+  receivedAt: number;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -21,6 +29,13 @@ export interface Product {
   cost: number;
   stock: number;
   reorderPoint: number;
+  batches: Batch[];
+}
+
+export interface OrderLot {
+  batchId: string;
+  qty: number;
+  unitCost: number;
 }
 
 export interface OrderLine {
@@ -30,6 +45,14 @@ export interface OrderLine {
   category: Category;
   qty: number;
   unitPrice: number;
+  lots?: OrderLot[];
+}
+
+export interface BatchInput {
+  productId: string;
+  qty: number;
+  unitCost: number;
+  receivedAt?: number;
 }
 
 export interface Order {

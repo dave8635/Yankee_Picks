@@ -5,8 +5,9 @@ Yankee Picks is a small inventory and sales management app for one shop. It has 
 ## What it does
 
 - **Overview** — see net revenue for the last 7, 30 or 90 days, the products that need restocking, and the latest sales.
-- **Inventory** — search, filter and sort products. Add or edit a product. Restock with one click.
-- **Sales** — record a new sale with one or more items. The app reduces stock for you. Mark pending orders as paid, cancel them, or refund them. A refund puts the items back in stock.
+- **Inventory** — search, filter and sort products. Add or edit a product. Receive new stock as a new batch with its own unit cost.
+- **Stock batches (FIFO)** — every delivery of a product is its own batch. When a product already exists, receive more stock as a new batch with the new cost. Sales take units from the oldest batch first (FIFO).
+- **Sales** — record a new sale with one or more items. The app reduces stock for you and records the cost of goods from the batches it took. Mark pending orders as paid, cancel them, or refund them. A refund puts the items back into the batches they came from.
 - **Insights** — see revenue by category, sales by channel, the best-selling products, and the health of your stock.
 - **Search** — press `/` and type to find a product or an order from any page.
 - **Shared data** — all devices read and write the same database. A sale on one phone shows up on the others at once.
@@ -78,8 +79,8 @@ The steps are the same in any editor, such as WebStorm, Sublime Text or Neovim:
 
 The backend lives in the `convex/` folder:
 
-- `convex/schema.ts` — the `products` and `orders` tables.
-- `convex/shop.ts` — the backend functions: read the workspace, seed the sample data, add or edit a product, record a sale, mark an order as paid, and refund an order.
+- `convex/schema.ts` — the `products`, `batches` and `orders` tables.
+- `convex/shop.ts` — the backend functions: read the workspace, seed the sample data, add or edit a product, receive a stock batch, record a sale (FIFO batches), mark an order as paid, refund an order, and backfill batches.
 - `convex/seedData.ts` — the sample products and orders.
 - `convex/convex.config.ts` — declares the `APP_ACCESS_CODE` environment variable.
 

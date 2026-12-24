@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Check, Minus, Plus, Sparkles } from 'lucide-react';
-import type { Category, Product } from '../types';
+import { Check, Minus, PackagePlus, Plus, Sparkles } from 'lucide-react';
+import type { BatchInput, Category, Product } from '../types';
 import { CATEGORIES } from '../data/seed';
-import { money, uid } from '../lib/format';
+import { money, number, uid } from '../lib/format';
 import { Drawer, OverlayCloseButton } from './ui';
 
 type FieldName = 'name' | 'sku' | 'price' | 'cost' | 'stock' | 'reorderPoint';
@@ -17,6 +17,21 @@ const SKU_PREFIX: Record<Category, string> = {
   Outdoor: 'OUT',
   Stationery: 'STA',
 };
+
+function todayInput() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function batchDateLabel(ms: number) {
+  return new Date(ms).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
 
 function suggestedSku(
   category: Category,
@@ -49,12 +64,14 @@ export function ProductDrawer({
   products,
   onClose,
   onSave,
+  onReceiveStock,
 }: {
   mode: 'add' | 'edit';
   product?: Product;
   products: Product[];
   onClose: () => void;
   onSave: (product: Product, mode: 'add' | 'edit') => void;
+  onReceiveStock: (batch: BatchInput) => Promise<boolean>;
 }) {
   const [name, setName] = useState(product?.name ?? '');
   const [sku, setSku] = useState(product?.sku ?? '');
@@ -67,6 +84,11 @@ export function ProductDrawer({
     product ? String(product.reorderPoint) : '10',
   );
   const [errors, setErrors] = useState<Errors>({});
+  const [batchQty, setBatchQty] = useState('');
+  const [batchCost, setBatchCost] = useState(product ? String(product.cost) : '');
+  const [batchDate, setBatchDate] = useState(todayInput);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [savingBatch, setSavingBatch] = useState(false);
 
   const priceNumber = Number(price);
   const costNumber = Number(cost);
@@ -77,10 +99,18 @@ export function ProductDrawer({
     validPrice && validCost && priceNumber > 0
       ? ((priceNumber - costNumber) / priceNumber) * 100
       : null;
+  const onHand = mode === 'add' ? stockNumber : (product?.stock ?? 0);
   const stockValue =
-    validPrice && Number.isFinite(stockNumber) && stockNumber > 0
-      ? priceNumber * stockNumber
+    validPrice && Number.isFinite(onHand) && onHand > 0
+      ? priceNumber * onHand
       : 0;
+  const batches = product?.batches ?? [];
+  const batchUnits = batches.reduce((sum, batch) => sum + batch.qty, 0);
+  const averageBatchCost =
+    batchUnits > 0
+      ? batches.reduce((sum, batch) => sum + batch.qty * batch.unitCost, 0) /
+        batchUnits
+      : null;
 
   const clearError = (field: FieldName) => {
     setErrors((previous) => {
@@ -95,6 +125,35 @@ export function ProductDrawer({
     const current = Number.isFinite(Number(stock)) ? Number(stock) : 0;
     setStock(String(Math.max(0, Math.round(current + delta))));
     clearError('stock');
+  };
+
+  const handleReceive = async () => {
+    if (!product) return;
+    const qtyNumber = Number(batchQty);
+    const costValue = Number(batchCost);
+    const receivedAt = new Date(`${batchDate}T12:00:00`).getTime();
+    let message = '';
+    if (batchQty.trim() === '' || !Number.isInteger(qtyNumber) || qtyNumber < 1) {
+      message = 'Enter a whole quantity of one or more.';
+    } else if (batchCost.trim() === '' || !Number.isFinite(costValue) || costValue < 0) {
+      message = 'Enter a unit cost of zero or more.';
+    } else if (!batchDate || !Number.isFinite(receivedAt)) {
+      message = 'Enter a valid date.';
+    }
+    if (message) {
+      setBatchError(message);
+      return;
+    }
+    setBatchError(null);
+    setSavingBatch(true);
+    const ok = await onReceiveStock({
+      productId: product.id,
+      qty: qtyNumber,
+      unitCost: Math.round(costValue * 100) / 100,
+      receivedAt,
+    });
+    setSavingBatch(false);
+    if (ok) setBatchQty('');
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -129,9 +188,10 @@ export function ProductDrawer({
       nextErrors.cost = 'Enter a cost of zero or more.';
     }
     if (
-      stock.trim() === '' ||
-      !Number.isInteger(stockNumber) ||
-      stockNumber < 0
+      mode === 'add' &&
+      (stock.trim() === '' ||
+        !Number.isInteger(stockNumber) ||
+        stockNumber < 0)
     ) {
       nextErrors.stock = 'Use a whole number of zero or more.';
     }
@@ -157,8 +217,9 @@ export function ProductDrawer({
         category,
         price: Math.round(priceNumber * 100) / 100,
         cost: Math.round(costNumber * 100) / 100,
-        stock: stockNumber,
+        stock: mode === 'add' ? stockNumber : (product?.stock ?? 0),
         reorderPoint: reorderNumber,
+        batches: product?.batches ?? [],
       },
       mode,
     );
@@ -180,7 +241,7 @@ export function ProductDrawer({
             <p>
               {mode === 'add'
                 ? 'A few details and it joins the ledger.'
-                : 'Update details, pricing or the stock count.'}
+                : 'Update details, pricing or receive a new stock batch.'}
             </p>
           </div>
           <OverlayCloseButton onClick={onClose} />
@@ -318,7 +379,9 @@ export function ProductDrawer({
             </div>
 
             <div className={errors.cost ? 'field has-error' : 'field'}>
-              <label htmlFor="product-cost">Unit cost</label>
+              <label htmlFor="product-cost">
+                {mode === 'add' ? 'Unit cost' : 'Default unit cost'}
+              </label>
               <div className="money-input">
                 <span aria-hidden="true">$</span>
                 <input
@@ -348,75 +411,207 @@ export function ProductDrawer({
                 </motion.span>
               ) : (
                 <span className="field-hint">
-                  {margin !== null
-                    ? `${margin.toFixed(0)}% margin at this price`
-                    : 'What one unit costs you.'}
+                  {mode === 'add'
+                    ? margin !== null
+                      ? `${margin.toFixed(0)}% margin at this price`
+                      : 'What one unit costs you.'
+                    : 'Suggest this cost when you receive a new batch.'}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="stock-edit-block">
-            <div className="stock-edit-main">
-              <div className={errors.stock ? 'field has-error' : 'field'}>
-                <label htmlFor="product-stock">Units on hand</label>
-                <input
-                  id="product-stock"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  value={stock}
-                  onChange={(event) => {
-                    setStock(event.target.value);
-                    clearError('stock');
-                  }}
-                  aria-invalid={Boolean(errors.stock)}
-                  aria-describedby={errors.stock ? 'product-stock-error' : undefined}
-                />
-                {errors.stock ? (
-                  <motion.span
-                    id="product-stock-error"
-                    className="field-error"
+          {mode === 'add' ? (
+            <div className="stock-edit-block">
+              <div className="stock-edit-main">
+                <div className={errors.stock ? 'field has-error' : 'field'}>
+                  <label htmlFor="product-stock">Opening stock</label>
+                  <input
+                    id="product-stock"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    value={stock}
+                    onChange={(event) => {
+                      setStock(event.target.value);
+                      clearError('stock');
+                    }}
+                    aria-invalid={Boolean(errors.stock)}
+                    aria-describedby={errors.stock ? 'product-stock-error' : undefined}
+                  />
+                  {errors.stock ? (
+                    <motion.span
+                      id="product-stock-error"
+                      className="field-error"
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                    >
+                      {errors.stock}
+                    </motion.span>
+                  ) : null}
+                </div>
+                <div className="stock-quick" aria-label="Quick stock adjustments">
+                  <span>Quick add</span>
+                  <div>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => changeStock(10)}
+                    >
+                      <Plus size={13} />
+                      10
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => changeStock(25)}
+                    >
+                      <Plus size={13} />
+                      25
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => changeStock(-1)}
+                      aria-label="Remove one unit"
+                    >
+                      <Minus size={13} />
+                      1
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p className="field-hint stock-edit-hint">
+                This first delivery becomes the opening batch. Add more batches
+                later when you receive new stock.
+              </p>
+            </div>
+          ) : (
+            <section className="batch-panel" aria-label="Stock batches">
+              <div className="batch-panel-head">
+                <div>
+                  <h3>Stock batches</h3>
+                  <p>
+                    Oldest batch sells first. Each delivery keeps its own cost.
+                  </p>
+                </div>
+                <span className="batch-on-hand">
+                  <strong>{number(product?.stock ?? 0)}</strong>
+                  <small>{product?.stock === 1 ? 'unit on hand' : 'units on hand'}</small>
+                </span>
+              </div>
+
+              {batches.length > 0 ? (
+                <div className="batch-list">
+                  {batches.map((batch, index) => (
+                    <motion.div
+                      key={batch.id}
+                      className="batch-row"
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                    >
+                      <span className="batch-order">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="batch-main">
+                        <strong>
+                          {number(batch.qty)} {batch.qty === 1 ? 'unit' : 'units'} left
+                        </strong>
+                        <small>
+                          Received {batchDateLabel(batch.receivedAt)} ·{' '}
+                          {money(batch.unitCost, true)} each
+                        </small>
+                      </span>
+                      {index === 0 ? <span className="batch-tag">Sells first</span> : null}
+                    </motion.div>
+                  ))}
+                </div>
+              ) : (
+                <p className="batch-empty">
+                  No units on hand. Receive a batch to add stock.
+                </p>
+              )}
+
+              <div className="batch-receive">
+                <div className="batch-receive-head">
+                  <strong>Receive a new batch</strong>
+                  <span>Add stock with the cost you paid for this delivery.</span>
+                </div>
+                <div className="batch-form-grid">
+                  <div className="field">
+                    <label htmlFor="batch-qty">Quantity</label>
+                    <input
+                      id="batch-qty"
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      step="1"
+                      value={batchQty}
+                      onChange={(event) => {
+                        setBatchQty(event.target.value);
+                        setBatchError(null);
+                      }}
+                      placeholder="e.g. 12"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="batch-cost">Unit cost</label>
+                    <div className="money-input">
+                      <span aria-hidden="true">$</span>
+                      <input
+                        id="batch-cost"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        value={batchCost}
+                        onChange={(event) => {
+                          setBatchCost(event.target.value);
+                          setBatchError(null);
+                        }}
+                        placeholder="0.00"
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="batch-date">Received</label>
+                    <input
+                      id="batch-date"
+                      type="date"
+                      value={batchDate}
+                      onChange={(event) => {
+                        setBatchDate(event.target.value);
+                        setBatchError(null);
+                      }}
+                    />
+                  </div>
+                </div>
+                {batchError ? (
+                  <motion.p
+                    className="field-error batch-error"
+                    role="alert"
                     initial={{ opacity: 0, y: -4 }}
                     animate={{ opacity: 1, y: 0 }}
                   >
-                    {errors.stock}
-                  </motion.span>
+                    {batchError}
+                  </motion.p>
                 ) : null}
+                <motion.button
+                  type="button"
+                  className="btn btn-dark btn-sm batch-add-btn"
+                  onClick={handleReceive}
+                  disabled={savingBatch}
+                  whileTap={{ scale: 0.97 }}
+                >
+                  <PackagePlus size={15} />
+                  {savingBatch ? 'Adding batch…' : 'Add batch to stock'}
+                </motion.button>
               </div>
-              <div className="stock-quick" aria-label="Quick stock adjustments">
-                <span>Quick add</span>
-                <div>
-                  <button
-                    type="button"
-                    className="chip-btn"
-                    onClick={() => changeStock(10)}
-                  >
-                    <Plus size={13} />
-                    10
-                  </button>
-                  <button
-                    type="button"
-                    className="chip-btn"
-                    onClick={() => changeStock(25)}
-                  >
-                    <Plus size={13} />
-                    25
-                  </button>
-                  <button
-                    type="button"
-                    className="chip-btn"
-                    onClick={() => changeStock(-1)}
-                    aria-label="Remove one unit"
-                  >
-                    <Minus size={13} />
-                    1
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+            </section>
+          )}
 
           <div className={errors.reorderPoint ? 'field has-error' : 'field'}>
             <label htmlFor="product-reorder">Reorder point</label>
@@ -459,10 +654,19 @@ export function ProductDrawer({
               <strong>{money(stockValue)}</strong>
             </span>
             <i />
-            <span>
-              <small>Margin per unit</small>
-              <strong>{margin !== null ? `${margin.toFixed(0)}%` : '—'}</strong>
-            </span>
+            {mode === 'add' ? (
+              <span>
+                <small>Margin per unit</small>
+                <strong>{margin !== null ? `${margin.toFixed(0)}%` : '—'}</strong>
+              </span>
+            ) : (
+              <span>
+                <small>Avg cost on hand</small>
+                <strong>
+                  {averageBatchCost !== null ? money(averageBatchCost, true) : '—'}
+                </strong>
+              </span>
+            )}
           </div>
         </div>
 
@@ -483,4 +687,3 @@ export function ProductDrawer({
     </Drawer>
   );
 }
-

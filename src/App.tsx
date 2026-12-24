@@ -3,7 +3,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useMutation, useQuery } from 'convex/react';
 import { Check } from 'lucide-react';
 import { api } from '../convex/_generated/api';
-import type { Order, Product, SaleInput, ToastItem, View } from './types';
+import type { BatchInput, Order, Product, SaleInput, ToastItem, View } from './types';
 import { getStockState } from './types';
 import { money, number } from './lib/format';
 import { errorText } from './lib/errors';
@@ -88,6 +88,7 @@ function Workspace({
   const state = useQuery(api.shop.getState, { code });
   const addProductMutation = useMutation(api.shop.addProduct);
   const updateProductMutation = useMutation(api.shop.updateProduct);
+  const receiveStockMutation = useMutation(api.shop.receiveStock);
   const createSaleMutation = useMutation(api.shop.createSale);
   const markPaidMutation = useMutation(api.shop.markPaid);
   const refundOrderMutation = useMutation(api.shop.refundOrder);
@@ -156,20 +157,22 @@ function Workspace({
   const saveProduct = async (product: Product, mode: 'add' | 'edit') => {
     const previous =
       mode === 'edit' ? products.find((item) => item.id === product.id) : undefined;
-    const fields = {
+    const details = {
       name: product.name,
       sku: product.sku,
       category: product.category,
       price: product.price,
       cost: product.cost,
-      stock: product.stock,
       reorderPoint: product.reorderPoint,
     };
     try {
       if (mode === 'add') {
-        await addProductMutation({ code, product: fields });
+        await addProductMutation({
+          code,
+          product: { ...details, stock: product.stock },
+        });
       } else {
-        await updateProductMutation({ code, id: product.id, product: fields });
+        await updateProductMutation({ code, id: product.id, product: details });
       }
     } catch (error) {
       pushToast(errorText(error, 'Could not save. Check your connection and try again.'));
@@ -177,11 +180,26 @@ function Workspace({
     }
     setProductPanel(null);
     if (mode === 'add') {
-      pushToast(`${product.name} added to inventory.`);
-    } else if (previous && previous.stock !== product.stock) {
-      pushToast(`${product.name} saved. Stock is now ${number(product.stock)} units.`);
-    } else {
+      pushToast(
+        product.stock > 0
+          ? `${product.name} added to inventory with an opening batch of ${number(product.stock)} units.`
+          : `${product.name} added to inventory.`,
+      );
+    } else if (previous) {
       pushToast(`Changes to ${product.name} saved.`);
+    }
+  };
+
+  const receiveStock = async (batch: BatchInput) => {
+    try {
+      const result = await receiveStockMutation({ code, batch });
+      pushToast(
+        `${number(result.qty)} ${result.qty === 1 ? 'unit' : 'units'} received for ${result.name}. Stock is now ${number(result.stock)}.`,
+      );
+      return true;
+    } catch (error) {
+      pushToast(errorText(error, 'Could not add the batch. Check your connection and try again.'));
+      return false;
     }
   };
 
@@ -323,6 +341,7 @@ function Workspace({
               products={products}
               onClose={() => setProductPanel(null)}
               onSave={saveProduct}
+              onReceiveStock={receiveStock}
             />
           ) : null}
         </AnimatePresence>

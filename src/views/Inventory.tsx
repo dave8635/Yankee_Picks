@@ -388,7 +388,7 @@ export function Inventory({
                 : `All ${products.length} products`}
             </span>
             <span className="table-footer-hint">
-              Select a row to edit details or adjust stock
+              Select a row to edit details or receive new stock
             </span>
           </div>
         ) : null}
