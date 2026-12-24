@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useMemo,
   useState,
   type ComponentType,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { Channel, Product, SaleInput } from '../types';
 import { cx, money, uid } from '../lib/format';
-import { AnimatedNumber, Modal, OverlayCloseButton } from './ui';
+import { AnimatedNumber, Modal, OverlayCloseButton, ProductTile } from './ui';
 
 const CHANNELS: {
   value: Channel;
@@ -54,6 +55,18 @@ export function NewSaleModal({
     { key: uid(), productId: '', qty: 1 },
   ]);
   const [errors, setErrors] = useState<{ customer?: string; lines?: string }>({});
+  const [openPicker, setOpenPicker] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openPicker) return;
+    // Wait for the list to open, then bring it into view above the footer.
+    const timer = window.setTimeout(() => {
+      document
+        .querySelector('.line-picker')
+        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [openPicker]);
 
   const productMap = useMemo(
     () => new Map(products.map((product) => [product.id, product])),
@@ -97,10 +110,9 @@ export function NewSaleModal({
 
   const addLine = () => {
     if (lines.length >= availableProducts.length) return;
-    setLines((previous) => [
-      ...previous,
-      { key: uid(), productId: '', qty: 1 },
-    ]);
+    const key = uid();
+    setLines((previous) => [...previous, { key, productId: '', qty: 1 }]);
+    setOpenPicker(key);
     clearError('lines');
   };
 
@@ -108,6 +120,7 @@ export function NewSaleModal({
     setLines((previous) =>
       previous.length === 1 ? previous : previous.filter((line) => line.key !== key),
     );
+    setOpenPicker((current) => (current === key ? null : current));
     clearError('lines');
   };
 
@@ -293,6 +306,7 @@ export function NewSaleModal({
                 {lines.map((line, index) => {
                   const product = productMap.get(line.productId);
                   const lineTotal = product ? product.price * line.qty : 0;
+                  const pickerOpen = openPicker === line.key;
                   return (
                     <motion.div
                       key={line.key}
@@ -304,39 +318,37 @@ export function NewSaleModal({
                     >
                       <div className="line-inner">
                         <div className="line-product">
-                          <select
-                            value={line.productId}
-                            onChange={(event) =>
-                              updateLine(line.key, {
-                                productId: event.target.value,
-                                qty: 1,
-                              })
+                          <button
+                            type="button"
+                            className={cx(
+                              'line-product-btn',
+                              pickerOpen && 'is-open',
+                              !product && 'is-empty',
+                            )}
+                            onClick={() =>
+                              setOpenPicker(pickerOpen ? null : line.key)
                             }
-                            aria-label={`Product for line ${index + 1}`}
+                            aria-haspopup="listbox"
+                            aria-expanded={pickerOpen}
+                            aria-label={
+                              product
+                                ? `Product for line ${index + 1}: ${product.name}. Change product.`
+                                : `Choose product for line ${index + 1}`
+                            }
                             disabled={nothingInStock}
                           >
-                            <option value="">
-                              {nothingInStock ? 'No products in stock' : 'Choose a product…'}
-                            </option>
-                            {products.map((item) => {
-                              const soldOut = item.stock <= 0;
-                              const alreadyPicked =
-                                selectedIds.has(item.id) && item.id !== line.productId;
-                              return (
-                                <option
-                                  key={item.id}
-                                  value={item.id}
-                                  disabled={soldOut || alreadyPicked}
-                                >
-                                  {item.name}
-                                  {soldOut
-                                    ? ' — out of stock'
-                                    : ` — ${item.stock} in stock`}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          <ChevronDown size={15} aria-hidden="true" />
+                            <span className="line-product-value">
+                              {product
+                                ? product.name
+                                : nothingInStock
+                                  ? 'No products in stock'
+                                  : 'Choose a product…'}
+                            </span>
+                            {product ? (
+                              <small>{product.stock} in stock</small>
+                            ) : null}
+                            <ChevronDown size={15} aria-hidden="true" />
+                          </button>
                         </div>
 
                         <div className="qty-stepper">
@@ -384,6 +396,65 @@ export function NewSaleModal({
                           <X size={16} />
                         </button>
                       </div>
+
+                      <AnimatePresence initial={false}>
+                        {pickerOpen ? (
+                          <motion.div
+                            className="line-picker"
+                            role="listbox"
+                            aria-label={`Products for line ${index + 1}`}
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                          >
+                            <div className="line-picker-inner">
+                              {products.map((item) => {
+                                const soldOut = item.stock <= 0;
+                                const alreadyPicked =
+                                  selectedIds.has(item.id) && item.id !== line.productId;
+                                const selected = item.id === line.productId;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    className={cx(
+                                      'line-picker-item',
+                                      selected && 'is-selected',
+                                    )}
+                                    disabled={soldOut || alreadyPicked}
+                                    onClick={() => {
+                                      updateLine(line.key, {
+                                        productId: item.id,
+                                        qty: 1,
+                                      });
+                                      setOpenPicker(null);
+                                    }}
+                                  >
+                                    <ProductTile category={item.category} size="sm" />
+                                    <span className="line-picker-copy">
+                                      <strong>{item.name}</strong>
+                                      <small>
+                                        {item.sku} ·{' '}
+                                        {soldOut
+                                          ? 'Out of stock'
+                                          : alreadyPicked
+                                            ? 'Already on this sale'
+                                            : `${item.stock} in stock`}
+                                      </small>
+                                    </span>
+                                    <span className="line-picker-price">
+                                      {money(item.price, true)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
                     </motion.div>
                   );
                 })}
