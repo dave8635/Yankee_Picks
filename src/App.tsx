@@ -1,19 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { useMutation, useQuery } from 'convex/react';
 import { Check } from 'lucide-react';
-import type {
-  Order,
-  OrderLine,
-  Product,
-  SaleInput,
-  ToastItem,
-  View,
-} from './types';
+import { api } from '../convex/_generated/api';
+import type { Order, Product, SaleInput, ToastItem, View } from './types';
 import { getStockState } from './types';
-import { createSeedOrders, seedProducts } from './data/seed';
-import { orderTotal, orderUnits } from './lib/analytics';
-import { money, number, uid } from './lib/format';
-import { usePersistentState } from './lib/usePersistentState';
+import { money, number } from './lib/format';
+import { errorText } from './lib/errors';
+import { LockScreen, LoadingScreen } from './components/AccessScreens';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { ProductDrawer } from './components/ProductDrawer';
@@ -25,6 +19,9 @@ import { Sales } from './views/Sales';
 import { Insights } from './views/Insights';
 
 const VIEWS: View[] = ['overview', 'inventory', 'sales', 'insights'];
+const ACCESS_KEY = 'yankee-picks.access.v1';
+const NO_PRODUCTS: Product[] = [];
+const NO_ORDERS: Order[] = [];
 
 type ProductPanelState =
   | { mode: 'add' }
@@ -36,15 +33,65 @@ function readViewFromHash(): View {
   return VIEWS.includes(hash) ? hash : 'overview';
 }
 
+function readStoredCode(): string | null {
+  try {
+    return window.localStorage.getItem(ACCESS_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeCode(code: string | null) {
+  try {
+    if (code === null) window.localStorage.removeItem(ACCESS_KEY);
+    else window.localStorage.setItem(ACCESS_KEY, code);
+  } catch {
+    // Storage can be blocked in private mode. The code still works for this tab.
+  }
+}
+
 export default function App() {
-  const [products, setProducts] = usePersistentState<Product[]>(
-    'yankee-picks.products.v1',
-    seedProducts,
+  const [code, setCode] = useState<string | null>(() => readStoredCode());
+  const [lockNotice, setLockNotice] = useState<string | null>(null);
+  const ensureData = useMutation(api.shop.ensureData);
+
+  const unlock = useCallback(
+    async (entered: string) => {
+      await ensureData({ code: entered });
+      storeCode(entered);
+      setLockNotice(null);
+      setCode(entered);
+    },
+    [ensureData],
   );
-  const [orders, setOrders] = usePersistentState<Order[]>(
-    'yankee-picks.orders.v1',
-    createSeedOrders,
-  );
+
+  const lock = useCallback((notice: string) => {
+    storeCode(null);
+    setLockNotice(notice);
+    setCode(null);
+  }, []);
+
+  if (!code) {
+    return <LockScreen onSubmit={unlock} notice={lockNotice} />;
+  }
+
+  return <Workspace code={code} onLock={lock} />;
+}
+
+function Workspace({
+  code,
+  onLock,
+}: {
+  code: string;
+  onLock: (notice: string) => void;
+}) {
+  const state = useQuery(api.shop.getState, { code });
+  const addProductMutation = useMutation(api.shop.addProduct);
+  const updateProductMutation = useMutation(api.shop.updateProduct);
+  const createSaleMutation = useMutation(api.shop.createSale);
+  const markPaidMutation = useMutation(api.shop.markPaid);
+  const refundOrderMutation = useMutation(api.shop.refundOrder);
+
   const [view, setView] = useState<View>(() => readViewFromHash());
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [productPanel, setProductPanel] = useState<ProductPanelState>(null);
@@ -52,6 +99,15 @@ export default function App() {
   const [orderId, setOrderId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastCounter = useRef(0);
+
+  const products: Product[] = state && state.authorized ? state.products : NO_PRODUCTS;
+  const orders: Order[] = state && state.authorized ? state.orders : NO_ORDERS;
+
+  useEffect(() => {
+    if (state && !state.authorized) {
+      onLock('The access code changed. Enter the new code from your store manager.');
+    }
+  }, [state, onLock]);
 
   useEffect(() => {
     const sync = () => setView(readViewFromHash());
@@ -97,14 +153,28 @@ export default function App() {
     [navigate, orders],
   );
 
-  const saveProduct = (product: Product, mode: 'add' | 'edit') => {
+  const saveProduct = async (product: Product, mode: 'add' | 'edit') => {
     const previous =
       mode === 'edit' ? products.find((item) => item.id === product.id) : undefined;
-    setProducts((current) =>
-      mode === 'add'
-        ? [product, ...current]
-        : current.map((item) => (item.id === product.id ? product : item)),
-    );
+    const fields = {
+      name: product.name,
+      sku: product.sku,
+      category: product.category,
+      price: product.price,
+      cost: product.cost,
+      stock: product.stock,
+      reorderPoint: product.reorderPoint,
+    };
+    try {
+      if (mode === 'add') {
+        await addProductMutation({ code, product: fields });
+      } else {
+        await updateProductMutation({ code, id: product.id, product: fields });
+      }
+    } catch (error) {
+      pushToast(errorText(error, 'Could not save. Check your connection and try again.'));
+      return;
+    }
     setProductPanel(null);
     if (mode === 'add') {
       pushToast(`${product.name} added to inventory.`);
@@ -115,79 +185,43 @@ export default function App() {
     }
   };
 
-  const createSale = (input: SaleInput) => {
-    const lines: OrderLine[] = [];
-    for (const selection of input.lines) {
-      const product = products.find((item) => item.id === selection.productId);
-      if (!product) continue;
-      lines.push({
-        productId: product.id,
-        name: product.name,
-        sku: product.sku,
-        category: product.category,
-        qty: selection.qty,
-        unitPrice: product.price,
-      });
+  const createSale = async (input: SaleInput) => {
+    try {
+      const result = await createSaleMutation({ code, input });
+      setSaleOpen(false);
+      pushToast(`Sale ${result.number} recorded for ${money(result.total)}.`);
+    } catch (error) {
+      pushToast(errorText(error, 'Could not record the sale. Check your connection and try again.'));
     }
-    if (lines.length === 0) return;
-
-    const highest = orders.reduce((max, order) => {
-      const value = Number(order.number.replace(/\D/g, ''));
-      return Number.isFinite(value) ? Math.max(max, value) : max;
-    }, 1000);
-    const order: Order = {
-      id: uid(),
-      number: `YP-${highest + 1}`,
-      customer: input.customer,
-      channel: input.channel,
-      status: input.status,
-      date: new Date().toISOString(),
-      lines,
-    };
-
-    setOrders((current) => [order, ...current]);
-    setProducts((current) =>
-      current.map((product) => {
-        const match = input.lines.find((line) => line.productId === product.id);
-        return match
-          ? { ...product, stock: Math.max(0, product.stock - match.qty) }
-          : product;
-      }),
-    );
-    setSaleOpen(false);
-    pushToast(`Sale ${order.number} recorded for ${money(orderTotal(order))}.`);
   };
 
-  const markPaid = (id: string) => {
+  const markPaid = async (id: string) => {
     const order = orders.find((item) => item.id === id);
     if (!order || order.status !== 'Pending') return;
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === id ? { ...item, status: 'Paid' } : item,
-      ),
-    );
-    pushToast(`${order.number} marked as paid. ${money(orderTotal(order))} collected.`);
+    try {
+      const result = await markPaidMutation({ code, id });
+      pushToast(`${result.number} marked as paid. ${money(result.total)} collected.`);
+    } catch (error) {
+      pushToast(errorText(error, 'Could not update the order. Check your connection and try again.'));
+    }
   };
 
-  const refundOrder = (id: string) => {
+  const refundOrder = async (id: string) => {
     const order = orders.find((item) => item.id === id);
     if (!order || order.status === 'Refunded') return;
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === id ? { ...item, status: 'Refunded' } : item,
-      ),
-    );
-    setProducts((current) =>
-      current.map((product) => {
-        const line = order.lines.find((item) => item.productId === product.id);
-        return line ? { ...product, stock: product.stock + line.qty } : product;
-      }),
-    );
-    const units = orderUnits(order);
-    pushToast(
-      `${order.number} refunded. ${units} ${units === 1 ? 'unit' : 'units'} returned to stock.`,
-    );
+    try {
+      const result = await refundOrderMutation({ code, id });
+      pushToast(
+        `${result.number} refunded. ${result.units} ${result.units === 1 ? 'unit' : 'units'} returned to stock.`,
+      );
+    } catch (error) {
+      pushToast(errorText(error, 'Could not refund the order. Check your connection and try again.'));
+    }
   };
+
+  if (!state || !state.authorized) {
+    return <LoadingScreen />;
+  }
 
   const attentionCount = products.filter(
     (product) => getStockState(product) !== 'healthy',

@@ -4684,3 +4684,223 @@ svg {
   }
 }
 
+/* ============ Access gate ============ */
+.gate-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 28px 20px;
+  background-color: var(--paper);
+  background-image: radial-gradient(rgba(24, 33, 28, 0.055) 0.7px, transparent 0.7px);
+  background-size: 18px 18px;
+}
+
+.gate-card {
+  position: relative;
+  width: min(100%, 480px);
+  padding: 36px 34px 30px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: var(--card);
+  box-shadow: 0 1px 0 rgba(24, 33, 28, 0.03), 0 34px 70px -44px rgba(15, 41, 35, 0.55);
+}
+
+.gate-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--orange) 0 34%, var(--pine) 34% 100%);
+}
+
+.gate-card-quiet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 430px);
+  padding: 40px 32px 34px;
+  text-align: center;
+}
+
+.gate-card-quiet h1 {
+  font-size: 30px;
+}
+
+.gate-card-quiet p {
+  margin-top: 0;
+}
+
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 30px;
+}
+
+.gate-brand .brand-copy strong {
+  color: var(--ink);
+}
+
+.gate-brand .brand-copy span {
+  color: var(--muted);
+}
+
+.gate-eyebrow {
+  margin-bottom: 14px;
+}
+
+.gate-card h1 {
+  font-family: var(--font-display);
+  font-size: clamp(32px, 5.6vw, 44px);
+  font-weight: 520;
+  font-variation-settings: 'SOFT' 0, 'WONK' 1;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.gate-card h1 em {
+  font-weight: 340;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  color: var(--orange-deep);
+}
+
+.gate-card > p {
+  max-width: 42ch;
+  margin-top: 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #5f6861;
+}
+
+.gate-card code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #efeade;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.gate-field {
+  margin-top: 24px;
+}
+
+.gate-field label {
+  display: block;
+  margin-bottom: 7px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.gate-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.gate-input-row input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  outline: none;
+  background: #f7f3ea;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.gate-input-row input::placeholder {
+  color: #8c9087;
+  letter-spacing: 0.02em;
+}
+
+.gate-input-row input:focus {
+  border-color: #9ba99e;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(47, 117, 98, 0.1);
+}
+
+.gate-input-row input[aria-invalid='true'] {
+  border-color: #c98470;
+  background: #fdf6f1;
+}
+
+.gate-input-row .btn {
+  height: 46px;
+  padding: 0 18px;
+}
+
+.gate-error {
+  margin-top: 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.45;
+  color: #9b3b26;
+}
+
+.gate-hint {
+  display: block;
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.gate-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.spin {
+  animation: gate-spin 0.9s linear infinite;
+}
+
+@keyframes gate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .gate-card {
+    padding: 28px 22px 24px;
+    border-radius: 22px;
+  }
+
+  .gate-brand {
+    margin-bottom: 24px;
+  }
+
+  .gate-input-row {
+    flex-direction: column;
+  }
+
+  .gate-input-row .btn {
+    width: 100%;
+  }
+}
+

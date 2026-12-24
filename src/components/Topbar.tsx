@@ -119,7 +119,7 @@ export function Topbar({
         <div className="topbar-right">
           <div className="sync-note">
             <span className="sync-dot" />
-            Saved on this device
+            Synced live
           </div>
           <div className="search-wrap" ref={wrapRef}>
             <Search size={17} className="search-icon" aria-hidden="true" />
